@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Screen Audio Capture</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --accent: #4f8cff;
+    --accent-off: #ff5a5a;
+    --text: #e8e9ec;
+    --muted: #8b8f9a;
+    --border: #262a33;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 32px;
+    width: 100%;
+    max-width: 420px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+  }
+  h1 {
+    font-size: 20px;
+    margin: 0 0 4px;
+  }
+  p.subtitle {
+    color: var(--muted);
+    margin: 0 0 28px;
+    font-size: 14px;
+  }
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 24px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex-shrink: 0;
+  }
+  .dot.recording {
+    background: var(--accent-off);
+    box-shadow: 0 0 0 0 rgba(255,90,90,0.6);
+    animation: pulse 1.5s infinite;
+  }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(255,90,90,0.5); }
+    70% { box-shadow: 0 0 0 10px rgba(255,90,90,0); }
+    100% { box-shadow: 0 0 0 0 rgba(255,90,90,0); }
+  }
+  .timer {
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+    color: var(--text);
+  }
+  button {
+    width: 100%;
+    padding: 14px 16px;
+    border-radius: 10px;
+    border: none;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    margin-bottom: 12px;
+    transition: opacity 0.15s ease, transform 0.05s ease;
+  }
+  button:active { transform: scale(0.98); }
+  button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  #toggleBtn {
+    background: var(--accent);
+    color: white;
+  }
+  #toggleBtn.recording {
+    background: var(--accent-off);
+  }
+  #saveBtn {
+    background: #262a33;
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  #saveBtn:not(:disabled):hover {
+    background: #2e333f;
+  }
+  .hint {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.5;
+    margin-top: 20px;
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
+  }
+  .error {
+    color: var(--accent-off);
+    font-size: 13px;
+    margin-top: 12px;
+    display: none;
+  }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h1>Screen Audio Capture</h1>
+  <p class="subtitle">Captures system/tab audio only (no video) and exports to MP3.</p>
+
+  <div class="status">
+    <div class="dot" id="statusDot"></div>
+    <span id="statusText">Idle</span>
+    <span class="timer" id="timer" style="margin-left:auto;">00:00</span>
+  </div>
+
+  <button id="toggleBtn">Start Capture</button>
+  <button id="saveBtn" disabled>Save as MP3</button>
+
+  <div class="error" id="errorBox"></div>
+
+  <div class="hint">
+    When the browser share dialog appears, make sure to enable
+    <strong>"Share audio"</strong> (or "Share tab audio" / "Share system audio")
+    — otherwise no sound will be captured. Video is discarded immediately;
+    only audio is recorded. Works best in Chrome/Edge on desktop.
+  </div>
+</div>
+
+<!-- lamejs: pure-JS MP3 encoder, used to produce a real .mp3 file client-side -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.0/lame.min.js"></script>
+<script>
+(function () {
+  const toggleBtn = document.getElementById('toggleBtn');
+  const saveBtn = document.getElementById('saveBtn');
+  const statusDot = document.getElementById('statusDot');
+  const statusText = document.getElementById('statusText');
+  const timerEl = document.getElementById('timer');
+  const errorBox = document.getElementById('errorBox');
+
+  let audioContext = null;
+  let sourceNode = null;
+  let processorNode = null;
+  let displayStream = null;
+  let mp3Encoder = null;
+  let mp3ChunksInt8 = [];
+  let isRecording = false;
+  let sampleRate = 44100;
+  let channelCount = 1;
+  let mp3Blob = null;
+  let timerInterval = null;
+  let elapsedSeconds = 0;
+
+  function showError(msg) {
+    errorBox.textContent = msg;
+    errorBox.style.display = msg ? 'block' : 'none';
+  }
+
+  function setStatus(text, recording) {
+    statusText.textContent = text;
+    statusDot.classList.toggle('recording', !!recording);
+  }
+
+  function formatTime(sec) {
+    const m = Math.floor(sec / 60).toString().padStart(2, '0');
+    const s = Math.floor(sec % 60).toString().padStart(2, '0');
+    return m + ':' + s;
+  }
+
+  function startTimer() {
+    elapsedSeconds = 0;
+    timerEl.textContent = '00:00';
+    timerInterval = setInterval(() => {
+      elapsedSeconds++;
+      timerEl.textContent = formatTime(elapsedSeconds);
+    }, 1000);
+  }
+
+  function stopTimer() {
+    clearInterval(timerInterval);
+    timerInterval = null;
+  }
+
+  // Convert Float32 PCM [-1,1] to Int16 PCM
+  function floatTo16BitPCM(input) {
+    const output = new Int16Array(input.length);
+    for (let i = 0; i < input.length; i++) {
+      let s = Math.max(-1, Math.min(1, input[i]));
+      output[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return output;
+  }
+
+  async function startCapture() {
+    showError('');
+    mp3ChunksInt8 = [];
+    mp3Blob = null;
+    saveBtn.disabled = true;
+
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,   // required by most browsers to unlock audio capture
+        audio: true
+      });
+    } catch (err) {
+      showError('Capture was cancelled or denied: ' + err.message);
+      return;
+    }
+
+    const audioTracks = stream.getAudioTracks();
+    if (audioTracks.length === 0) {
+      showError('No audio track was shared. Please retry and enable "Share audio".');
+      stream.getTracks().forEach(t => t.stop());
+      return;
+    }
+
+    // We don't need the video track at all — drop it immediately.
+    stream.getVideoTracks().forEach(t => t.stop());
+
+    displayStream = stream;
+
+    // If the user stops sharing from the browser's own UI, end capture gracefully.
+    audioTracks[0].addEventListener('ended', () => {
+      if (isRecording) stopCapture();
+    });
+
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    sampleRate = audioContext.sampleRate;
+
+    sourceNode = audioContext.createMediaStreamSource(stream);
+    channelCount = Math.min(sourceNode.channelCount || 1, 2) || 1;
+
+    mp3Encoder = new lamejs.Mp3Encoder(channelCount, sampleRate, 128);
+
+    const bufferSize = 4096;
+    processorNode = audioContext.createScriptProcessor(bufferSize, channelCount, channelCount);
+
+    processorNode.onaudioprocess = (e) => {
+      const inputBuffer = e.inputBuffer;
+      if (channelCount === 1) {
+        const ch0 = floatTo16BitPCM(inputBuffer.getChannelData(0));
+        const mp3buf = mp3Encoder.encodeBuffer(ch0);
+        if (mp3buf.length > 0) mp3ChunksInt8.push(new Int8Array(mp3buf));
+      } else {
+        const left = floatTo16BitPCM(inputBuffer.getChannelData(0));
+        const right = floatTo16BitPCM(inputBuffer.getChannelData(1));
+        const mp3buf = mp3Encoder.encodeBuffer(left, right);
+        if (mp3buf.length > 0) mp3ChunksInt8.push(new Int8Array(mp3buf));
+      }
+    };
+
+    sourceNode.connect(processorNode);
+    // Some browsers require the processor to be connected to a destination to fire.
+    processorNode.connect(audioContext.destination === null ? undefined : audioContext.destination);
+    // Route to a muted gain instead of speakers to avoid audio feedback/echo:
+    processorNode.disconnect();
+    const silentGain = audioContext.createGain();
+    silentGain.gain.value = 0;
+    processorNode.connect(silentGain);
+    silentGain.connect(audioContext.destination);
+
+    isRecording = true;
+    toggleBtn.textContent = 'Stop Capture';
+    toggleBtn.classList.add('recording');
+    setStatus('Recording…', true);
+    startTimer();
+  }
+
+  function stopCapture() {
+    isRecording = false;
+    stopTimer();
+    toggleBtn.textContent = 'Start Capture';
+    toggleBtn.classList.remove('recording');
+    setStatus('Processing…', false);
+
+    try {
+      if (processorNode) {
+        processorNode.disconnect();
+        processorNode.onaudioprocess = null;
+      }
+      if (sourceNode) sourceNode.disconnect();
+    } catch (e) { /* ignore */ }
+
+    if (displayStream) {
+      displayStream.getTracks().forEach(t => t.stop());
+      displayStream = null;
+    }
+
+    // Flush remaining MP3 frames
+    if (mp3Encoder) {
+      const finalBuf = mp3Encoder.flush();
+      if (finalBuf.length > 0) mp3ChunksInt8.push(new Int8Array(finalBuf));
+    }
+
+    if (audioContext) {
+      audioContext.close();
+      audioContext = null;
+    }
+
+    if (mp3ChunksInt8.length > 0) {
+      mp3Blob = new Blob(mp3ChunksInt8, { type: 'audio/mpeg' });
+      saveBtn.disabled = false;
+      setStatus('Done — ' + formatTime(elapsedSeconds) + ' recorded', false);
+    } else {
+      setStatus('No audio captured', false);
+    }
+  }
+
+  function saveMp3() {
+    if (!mp3Blob) return;
+    const url = URL.createObjectURL(mp3Blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    a.href = url;
+    a.download = 'screen-audio-capture-' + stamp + '.mp3';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  toggleBtn.addEventListener('click', () => {
+    if (!isRecording) {
+      startCapture();
+    } else {
+      stopCapture();
+    }
+  });
+
+  saveBtn.addEventListener('click', saveMp3);
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    showError('Your browser does not support screen/audio capture (getDisplayMedia).');
+    toggleBtn.disabled = true;
+  }
+})();
+</script>
+
+</body>
+</html>
