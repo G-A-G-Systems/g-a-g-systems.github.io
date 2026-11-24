@@ -1,0 +1,152 @@
+
+  
+
+    
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Loading...</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    body {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      background-color: #f4f6f9;
+      color: #333;
+    }
+
+    .loader-container {
+      width: 90%;
+      max-width: 420px;
+      background: #ffffff;
+      padding: 32px;
+      border-radius: 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+      text-align: center;
+    }
+
+    .status-text {
+      font-size: 16px;
+      font-weight: 500;
+      margin-bottom: 16px;
+      color: #555;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 16px;
+      background-color: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #3b82f6, #2563eb);
+      border-radius: 999px;
+    }
+
+    .percentage-text {
+      font-size: 20px;
+      font-weight: 700;
+      color: #1e293b;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="loader-container">
+    <div class="status-text" id="statusText">Loading, please wait...</div>
+    <div class="progress-track">
+      <div class="progress-fill" id="progressBar"></div>
+    </div>
+    <div class="percentage-text" id="percentageText">0%</div>
+  </div>
+
+  <script>
+    // ================= CONFIGURATION =================
+    const DURATION_SECONDS = 5; // Total time from 0% to 100%
+    const TARGET_URL = "index-1.html"; // Page to load at 100%
+    // =================================================
+
+    const progressBar = document.getElementById("progressBar");
+    const percentageText = document.getElementById("percentageText");
+    const statusText = document.getElementById("statusText");
+
+    const durationMs = DURATION_SECONDS * 300;  //sets duration in seconds
+    let startTime = null;
+
+    function animateProgress(timestamp) {
+      if (!startTime) startTime = timestamp;
+
+      const elapsed = timestamp - startTime;
+      const progress = Math.min((elapsed / durationMs) * 100, 100);
+      const displayPercent = Math.floor(progress);
+
+      // Update bar width and text
+      progressBar.style.width = `${progress}%`;
+      percentageText.textContent = `${displayPercent}%`;
+
+      if (progress < 100) {
+        requestAnimationFrame(animateProgress);
+      } else {
+        statusText.textContent = "Complete! Redirecting...";
+        // Small delay so the user sees "100%" before navigating
+        setTimeout(() => {
+          window.location.href = TARGET_URL;
+        }, 250);
+      }
+    }
+
+    // Start animation when page loads
+    requestAnimationFrame(animateProgress);
+  </script>
+
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
